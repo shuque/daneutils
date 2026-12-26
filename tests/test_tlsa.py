@@ -4,9 +4,14 @@
 Unit tests for tlsa_rdata
 """
 
+import hashlib
 import os
 import unittest
-from daneutils.tlsa import get_hexdata
+
+from cryptography.hazmat.primitives import serialization
+
+from daneutils.tlsa import (TLSAType, association_data, get_hexdata)
+from tests.certutil import make_cert
 
 
 class TestRdata(unittest.TestCase):
@@ -45,6 +50,31 @@ class TestRdata(unittest.TestCase):
         self.assertEqual(rdata,
                          "25fc5c357a28bd84a1308afac3b34038dfe89599af3866263cb10ce1e11675fe10228264ee81efafefeac164b321ff12d9f115a4cc87d0b1369bbb5b51b5a896")
 
+class TestAssociationData(unittest.TestCase):
+
+    def test_association_matches_openssl_style_spki(self):
+        der = serialization.Encoding.DER
+        spki = serialization.PublicFormat.SubjectPublicKeyInfo
+        for kind in ("rsa", "ec", "ed25519"):
+            with self.subTest(kind=kind):
+                cert, _key = make_cert("www.example.com", kind)
+                pub = cert.public_key().public_bytes(der, spki)
+                self.assertEqual(association_data(cert, 1, 1),
+                                 hashlib.sha256(pub).digest())
+                self.assertEqual(association_data(cert, 0, 2),
+                                 hashlib.sha512(cert.public_bytes(der)).digest())
+                self.assertEqual(association_data(cert, 0, 0),
+                                 cert.public_bytes(der))
+
+    def test_bad_selector_and_mtype(self):
+        cert, _key = make_cert("www.example.com")
+        with self.assertRaises(ValueError):
+            association_data(cert, 2, 1)
+        with self.assertRaises(ValueError):
+            association_data(cert, 1, 3)
+
+    def test_tlsatype_str(self):
+        self.assertEqual(str(TLSAType(3, 1, 1)), "3 1 1")
 
 
 if __name__ == '__main__':

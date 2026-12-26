@@ -5,8 +5,20 @@ Author: Shumon Huque <shuque@gmail.com>
 """
 
 import hashlib
+from typing import NamedTuple
+
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+
+
+class TLSAType(NamedTuple):
+    """TLSA usage, selector and matching type"""
+    usage: int
+    selector: int
+    mtype: int
+
+    def __str__(self):
+        return "%d %d %d" % (self.usage, self.selector, self.mtype)
 
 
 def compute_hash(func, string):
@@ -28,35 +40,42 @@ def certfile_to_certobj(filename):
         return x509.load_pem_x509_certificate(certfile.read())
 
 
+def selector_data(cert, selector):
+    """return the data a TLSA selector refers to, in DER form"""
+
+    if selector == 0:
+        return cert.public_bytes(serialization.Encoding.DER)
+    if selector == 1:
+        return cert.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo)
+    raise ValueError("selector type %d not recognized" % selector)
+
+
+def association_data(cert, selector, mtype):
+    """return TLSA certificate association data as bytes"""
+
+    data = selector_data(cert, selector)
+    if mtype == 0:
+        return data
+    if mtype == 1:
+        return hashlib.sha256(data).digest()
+    if mtype == 2:
+        return hashlib.sha512(data).digest()
+    raise ValueError("matching type %d not recognized" % mtype)
+
+
 def get_certdata(certobj, sel):
     """given selector, return certificate data in binary (DER) form"""
 
-    if sel == 0:
-        certdata = certobj.public_bytes(serialization.Encoding.DER)
-    elif sel == 1:
-        certdata = certobj.public_key().public_bytes(
-            serialization.Encoding.DER,
-            serialization.PublicFormat.SubjectPublicKeyInfo)
-    else:
-        raise ValueError("selector type %d not recognized" % sel)
-    return certdata
+    return selector_data(certobj, sel)
 
 
 def get_hexdata(certfile, selector, matchtype):
     """given matchtype, return hex of certdata or its hash"""
 
     certobj = certfile_to_certobj(certfile)
-    certdata = get_certdata(certobj, selector)
-
-    if matchtype == 0:
-        hexdata = certdata.hex()
-    elif matchtype == 1:
-        hexdata = compute_hash(hashlib.sha256, certdata)
-    elif matchtype == 2:
-        hexdata = compute_hash(hashlib.sha512, certdata)
-    else:
-        raise ValueError("matching type %d not recognized" % matchtype)
-    return hexdata
+    return association_data(certobj, selector, matchtype).hex()
 
 
 def get_rdata(certfile, cusage, selector, matchtype):
