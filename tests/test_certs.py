@@ -122,6 +122,12 @@ class CertsTest(unittest.TestCase):
                                return_value=False):
             self._check_issued_by()
 
+    def test_issued_by_unsupported_issuer_key_is_unknown(self):
+        ca = make_cert("CA", is_ca=True)[0]
+        leaf = mock.Mock(issuer=ca.subject)
+        leaf.verify_directly_issued_by.side_effect = TypeError("key type")
+        self.assertIsNone(certs.issued_by(leaf, ca))
+
 
 if __name__ == "__main__":
     unittest.main()

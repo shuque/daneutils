@@ -202,6 +202,69 @@ class RulesTest(unittest.TestCase):
         self.assertTrue(any("ca" in w and "signature" in w
                             for w in p.warnings))
 
+    def test_expired_unverifiable_ca_record_not_deleted(self):
+        from unittest import mock
+        n = self.now
+        expired_ca, _ = make_cert("ca", is_ca=True,
+                                  not_before=n - 400 * DAY,
+                                  not_after=n - DAY)
+        T211 = TLSAType(2, 1, 1)
+        rs = view(R(self.cur), R(expired_ca, 2, 1, 1))
+        with mock.patch("daneutils.rules.issued_by", return_value=None):
+            p = self.plan(rs, params=[T311, T211], ca_certs=[expired_ca])
+        self.assertEqual(p.refusals, [])
+        self.assertEqual(p.deletions, [])
+        v = p.verdicts[1]
+        self.assertFalse(v.delete)
+        self.assertFalse(v.matches_served)
+        self.assertFalse(v.matches_newest)
+        self.assertTrue(v.action.value.startswith("keep"), v.action)
+        self.assertIn("could not check signature for CA CN=ca", v.note)
+        self.assertTrue(any("signature" in w for w in p.warnings))
+
+    def test_unverifiable_ca_not_served_match_for_safeguards(self):
+        from unittest import mock
+        T211 = TLSAType(2, 1, 1)
+        rs = view(R(self.ca, 2, 1, 1), R(self.old))
+        with mock.patch("daneutils.rules.issued_by", return_value=None):
+            p = self.plan(rs, params=[T311, T211])
+        self.assertTrue(p.refused)
+        self.assertIn("possible DANE outage", p.refusals[0])
+        self.assertEqual(p.deletions, [])
+
+    def test_every_matching_ca_is_checked(self):
+        from unittest import mock
+        from daneutils import certs
+        twin, _ = make_cert("ca", is_ca=True, key=self.ca_key,
+                            not_before=self.now - 400 * DAY)
+        T211 = TLSAType(2, 1, 1)
+        self.assertEqual(R(twin, 2, 1, 1), R(self.ca, 2, 1, 1))
+
+        def fake(leaf, ca):
+            if ca is twin:
+                return None
+            return certs.issued_by(leaf, ca)
+        with mock.patch("daneutils.rules.issued_by", side_effect=fake):
+            p = self.plan(view(R(self.ca, 2, 1, 1)), params=[T211],
+                          ca_certs=[self.ca, twin])
+        self.assertEqual(p.verdicts[0].action, Action.KEEP_SERVED)
+        self.assertEqual(p.refusals, [])
+        self.assertTrue(any("could not check signature" in w
+                            for w in p.warnings), p.warnings)
+
+    def test_expired_served_certificate_worded_as_expired(self):
+        n = self.now
+        gone, _ = make_cert("gone", issuer=(self.ca, self.ca_key),
+                            not_before=n - 90 * DAY,
+                            not_after=n - 3 * DAY)
+        ees = self.ees + [CertFile("/c/gone.pem", gone)]
+        p = self.plan(view(R(gone), R(self.cur)), served=gone, ees=ees)
+        exp = [w for w in p.warnings if "served certificate expire" in w]
+        self.assertEqual(len(exp), 1, p.warnings)
+        self.assertIn("expired", exp[0])
+        self.assertIn("3.0 days ago", exp[0])
+        self.assertNotIn("in -", exp[0])
+
     def test_expiry_warning(self):
         n = self.now
         soon, _ = make_cert("soon", issuer=(self.ca, self.ca_key),

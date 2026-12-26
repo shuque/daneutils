@@ -29,9 +29,11 @@ def make_cert(cn: str, key_kind: str = "ec",
               issuer: Optional[Tuple[x509.Certificate, object]] = None,
               not_before: Optional[datetime] = None,
               not_after: Optional[datetime] = None,
-              is_ca: bool = False) -> Tuple[x509.Certificate, object]:
+              is_ca: bool = False,
+              key=None) -> Tuple[x509.Certificate, object]:
     """Return (cert, key). Self-signed when issuer is None."""
-    key = make_key(key_kind)
+    if key is None:
+        key = make_key(key_kind)
     now = now_utc()
     if not_before is None:
         not_before = now - DAY

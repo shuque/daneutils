@@ -6,7 +6,7 @@ Decides which TLSA records may be deleted and when the run must be refused.
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import List, Optional
+from typing import List
 
 from cryptography import x509
 
@@ -20,6 +20,7 @@ class Action(Enum):
     KEEP_SERVED = "keep (matches served certificate)"
     KEEP_NEWEST = "keep (matches newest certificate)"
     KEEP_INDATE = "keep (matches certificate still in date)"
+    KEEP_UNCHECKED = "keep (issuer signature could not be checked)"
     DELETE_EXPIRED = "delete (matches only expired certificates)"
     UNMATCHED = "matches no known certificate"
     UNLISTED = "type not managed"
@@ -101,14 +102,24 @@ def plan_cleanup(rrset: RRsetView, params: List[TLSAType],
         ee_all.append(served)
     unverifiable = []  # subjects of CAs whose signature couldn't be checked
 
-    def is_issuer(leaf, ca) -> bool:
-        res = issued_by(leaf, ca)
-        if res is None:
-            name = _subject(ca)
-            if name not in unverifiable:
-                unverifiable.append(name)
-            return False
-        return res
+    def check_issuer(leaf, cas, unchecked) -> bool:
+        """True if any CA in cas verifiably issued leaf.
+
+        Checks every CA (no short-circuit), so that each one whose
+        signature can't be checked is warned about and noted.
+        """
+        found = False
+        for ca in cas:
+            res = issued_by(leaf, ca)
+            if res is None:
+                name = _subject(ca)
+                if name not in unverifiable:
+                    unverifiable.append(name)
+                if name not in unchecked:
+                    unchecked.append(name)
+            elif res:
+                found = True
+        return found
 
     for rec in rrset.records:
         t = rec.tlsatype
@@ -116,6 +127,7 @@ def plan_cleanup(rrset: RRsetView, params: List[TLSAType],
             plan.verdicts.append(Verdict(rec, Action.UNLISTED,
                                          delete=delete_unlisted))
             continue
+        unchecked = []  # type: List[str]
         if t.usage in (1, 3):
             matching = [c for c in ee_all
                         if association_data(c, t.selector, t.mtype)
@@ -128,21 +140,29 @@ def plan_cleanup(rrset: RRsetView, params: List[TLSAType],
             matching = [c for c in ca_certs
                         if association_data(c, t.selector, t.mtype)
                         == rec.data]
-            m_served = any(is_issuer(served, c) for c in matching)
-            m_newest = any(is_issuer(newest_cert, c) for c in matching)
+            m_served = check_issuer(served, matching, unchecked)
+            m_newest = check_issuer(newest_cert, matching, unchecked)
         if m_served:
             action = Action.KEEP_SERVED
         elif m_newest:
             action = Action.KEEP_NEWEST
         elif any(not_after(c) > now for c in matching):
             action = Action.KEEP_INDATE
+        elif unchecked:
+            # Never delete on the strength of a name match alone: the CA
+            # might have issued the served or newest certificate.
+            action = Action.KEEP_UNCHECKED
         elif matching:
             action = Action.DELETE_EXPIRED
         else:
             action = Action.UNMATCHED
         delete = (action is Action.DELETE_EXPIRED
                   or (action is Action.UNMATCHED and delete_unmatched))
-        plan.verdicts.append(Verdict(rec, action, m_served, m_newest, delete))
+        note = ""
+        if unchecked:
+            note = "could not check signature for CA %s" % "; ".join(unchecked)
+        plan.verdicts.append(Verdict(rec, action, m_served, m_newest, delete,
+                                     note))
 
     plan.refusals = safeguard_refusals(plan.verdicts, params, max_deletions)
     if plan.refused:
@@ -152,8 +172,9 @@ def plan_cleanup(rrset: RRsetView, params: List[TLSAType],
         plan.deletions = [v.record for v in plan.verdicts if v.delete]
 
     for name in unverifiable:
-        plan.warnings.append("could not check signature for CA %s: treated "
-                             "as not the issuer" % name)
+        plan.warnings.append("could not check signature for CA %s: not "
+                             "counted as the issuer, and its records are "
+                             "not deleted" % name)
     if not any(v.matches_newest for v in plan.verdicts):
         plan.warnings.append("newest certificate %s has no TLSA record: "
                              "run publish" % newest_file.path)
@@ -166,11 +187,15 @@ def plan_cleanup(rrset: RRsetView, params: List[TLSAType],
                 % (age.total_seconds() // 3600))
     if expiry_warn_days > 0:
         left = not_after(served) - now
-        if left < timedelta(days=expiry_warn_days):
+        when = not_after(served).strftime("%Y-%m-%d %H:%M UTC")
+        if left < timedelta(0):
+            plan.warnings.append(
+                "served certificate expired %s (%.1f days ago)"
+                % (when, -left.total_seconds() / 86400))
+        elif left < timedelta(days=expiry_warn_days):
             plan.warnings.append(
                 "served certificate expires %s (in %.1f days)"
-                % (not_after(served).strftime("%Y-%m-%d %H:%M UTC"),
-                   left.total_seconds() / 86400))
+                % (when, left.total_seconds() / 86400))
     for v in plan.verdicts:
         if v.action in (Action.UNMATCHED, Action.UNLISTED) and not v.delete:
             plan.warnings.append("kept (not managed): %s" % v.record.text())

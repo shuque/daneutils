@@ -115,9 +115,10 @@ def issued_by(leaf: x509.Certificate,
         try:
             leaf.verify_directly_issued_by(ca)
             return True
-        except (ValueError, TypeError, InvalidSignature):
+        except (ValueError, InvalidSignature):
             return False
-        except UnsupportedAlgorithm:
+        except (TypeError, UnsupportedAlgorithm):
+            # TypeError: the CA's key type is not supported
             return None
     if leaf.signature_algorithm_oid == SignatureAlgorithmOID.RSASSA_PSS:
         return None
