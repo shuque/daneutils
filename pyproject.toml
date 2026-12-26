@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daneutils"
+version = "0.1.0"
+description = "DANE/TLSA tools"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["dnspython>=2.7.0", "cryptography>=3.1"]
+authors = [{name = "Shumon Huque", email = "shuque@gmail.com"}]
+
+[project.urls]
+Homepage = "https://github.com/shuque/daneutils"
+
+[project.scripts]
+daneutils = "daneutils.cli:main"
+tlsa_rdata = "daneutils.cli:tlsa_rdata_main"
+
+[tool.setuptools]
+packages = ["daneutils"]

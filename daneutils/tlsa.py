@@ -1,44 +1,12 @@
-#!/usr/bin/env python3
-
 """
 Generate DNS TLSA record data from a given X.509 certificate and
 parameters.
 Author: Shumon Huque <shuque@gmail.com>
 """
 
-import sys
-import argparse
 import hashlib
 from cryptography import x509
-from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
-
-
-__version__ = "0.4.0"
-__description__ = f"""\
-Version {__version__}
-Generate DNS TLSA record data from X.509 certificate and parameters."""
-
-def process_arguments():
-    """Process command line arguments"""
-
-    parser = argparse.ArgumentParser(
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=__description__)
-    parser.add_argument("-v", "--verbose", action="count", default=0,
-                        help="increase output verbosity")
-    parser.add_argument("filename",
-                        help="X.509 certificate file in PEM format")
-    parser.add_argument("usage", type=int,
-                        choices=[0, 1, 2, 3],
-                        help="TLSA usage field (0, 1, 2, or 3)")
-    parser.add_argument("selector", type=int,
-                        choices=[0, 1],
-                        help="TLSA selector: 0 (full cert), 1 (publickey)")
-    parser.add_argument("matchtype", metavar="matchingtype", type=int,
-                        choices=[0, 1, 2],
-                        help="TLSA matching type: 0 (full), 1 (sha256), 2 (sha512)")
-    return parser.parse_args()
 
 
 def compute_hash(func, string):
@@ -96,17 +64,3 @@ def get_rdata(certfile, cusage, selector, matchtype):
 
     hexdata = get_hexdata(certfile, selector, matchtype)
     return "{} {} {} {}".format(cusage, selector, matchtype, hexdata)
-
-
-if __name__ == '__main__':
-
-    args = process_arguments()
-    try:
-        print(get_rdata(args.filename,
-                        args.usage,
-                        args.selector,
-                        args.matchtype))
-    except (OSError, ValueError, UnsupportedAlgorithm) as error:
-        print("tlsa_rdata: {}: {}".format(args.filename, error),
-              file=sys.stderr)
-        sys.exit(1)

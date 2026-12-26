@@ -4,14 +4,16 @@
 Unit tests for tlsa_rdata
 """
 
+import os
 import unittest
-from tlsa_rdata import get_hexdata
+from daneutils.tlsa import get_hexdata
 
 
 class TestRdata(unittest.TestCase):
 
     def setUp(self):
-        self.pemfile = "testcert.pem"
+        self.pemfile = os.path.join(os.path.dirname(__file__), "data",
+                                    "testcert.pem")
 
     def test_0_0(self):
         rdata = get_hexdata(self.pemfile, 0, 0)
