@@ -40,7 +40,7 @@ from daneutils import EXIT_ERROR, EXIT_OK, EXIT_UNCONFIRMED
 from daneutils.cli import main
 from daneutils.dnsops import DNSError, DnspythonClient
 from daneutils.tlsa import get_rdata
-from daneutils.tsigkey import KeyFileError, load_keyfile
+from daneutils.tsigkey import load_keyfile
 
 DAY = timedelta(days=1)
 
