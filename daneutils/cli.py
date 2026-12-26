@@ -61,6 +61,22 @@ def tlsa_rdata_main(argv: Optional[List[str]] = None) -> int:
     return EXIT_OK
 
 
+class _Parser(argparse.ArgumentParser):
+    """ArgumentParser whose usage errors exit 1 (invalid input), not 2.
+
+    Exit status 2 means a cleanup safeguard refused the change.
+    """
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_ERROR, "%s: error: %s\n" % (self.prog, message))
+
+
+def _add_verbose(parser: argparse.ArgumentParser, dest: str) -> None:
+    parser.add_argument("-v", "--verbose", dest=dest, action="store_true",
+                        help="verbose output (cleanup analysis)")
+
+
 def _overrides_parent() -> argparse.ArgumentParser:
     parent = argparse.ArgumentParser(add_help=False)
     group = parent.add_argument_group(
@@ -80,7 +96,7 @@ def _overrides_parent() -> argparse.ArgumentParser:
 def build_parser() -> argparse.ArgumentParser:
     """Build the daneutils argument parser"""
 
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="daneutils",
         description="Version %s\nManage DANE TLSA records." % __version__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,8 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-c", "--config", default=DEFAULT_CONFIG,
                         metavar="FILE",
                         help="config file (default: %(default)s)")
-    parser.add_argument("-v", "--verbose", action="store_true",
-                        help="verbose output (cleanup analysis)")
+    _add_verbose(parser, "verbose")
+    # subparsers are created with type(parser), so they also exit 1
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     sub.required = True
 
@@ -114,6 +130,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="certificate file to publish")
     publish.add_argument("--no-wait", dest="wait", action="store_false",
                          help="do not wait for propagation")
+    # -v is accepted after the subcommand too; a separate dest keeps the
+    # subcommand's default from overwriting a -v given before it
+    _add_verbose(publish, "sub_verbose")
 
     cleanup = sub.add_parser("cleanup", parents=[parent],
                              help="remove stale TLSA records")
@@ -125,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help="also delete records matching no certificate")
     cleanup.add_argument("--delete-unlisted", action="store_true",
                          help="also delete records of types not in params")
+    _add_verbose(cleanup, "sub_verbose")
     return parser
 
 
@@ -198,7 +218,8 @@ def main(argv: Optional[List[str]] = None,
         return run_publish(cfg, client, out, cert_arg=args.cert,
                            wait=args.wait)
 
-    opts = CleanupOptions(dry_run=args.dry_run, verbose=args.verbose,
+    verbose = args.verbose or args.sub_verbose
+    opts = CleanupOptions(dry_run=args.dry_run, verbose=verbose,
                           delete_unmatched=args.delete_unmatched,
                           delete_unlisted=args.delete_unlisted)
     results = []  # type: List[int]

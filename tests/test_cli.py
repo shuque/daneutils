@@ -203,6 +203,57 @@ class CliTest(unittest.TestCase):
         status, _ = self.run_main(["-c", cfg, "cleanup", "b", "zz"])
         self.assertEqual(status, 1)
 
+    def _exit_code(self, func, argv):
+        err = io.StringIO()
+        orig = sys.stderr
+        sys.stderr = err
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                func(argv)
+        finally:
+            sys.stderr = orig
+        return cm.exception.code, err.getvalue()
+
+    def test_usage_error_exits_1(self):
+        for argv in (["cleanup", "--bogus"], ["publish"], ["frobnicate"],
+                     []):
+            with self.subTest(argv=argv):
+                code, err = self._exit_code(cli.main, argv)
+                self.assertEqual(code, 1)
+                self.assertIn("usage:", err)
+                self.assertIn("error:", err)
+
+    def test_tlsa_rdata_usage_error_unchanged(self):
+        code, err = self._exit_code(cli.process_arguments, ["x"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage: tlsa_rdata", err)
+
+    def test_verbose_before_or_after_subcommand(self):
+        cfg = self.write_cfg()
+        seen = []
+
+        def fake_run(c, client, fetch, opts, out, now=None):
+            seen.append(opts.verbose)
+            return 0
+        orig = cli.run_cleanup
+        cli.run_cleanup = fake_run
+        self.addCleanup(setattr, cli, "run_cleanup", orig)
+        for argv, want in ((["-c", cfg, "-v", "cleanup"], True),
+                           (["-c", cfg, "cleanup", "-v"], True),
+                           (["-c", cfg, "-v", "cleanup", "--verbose"], True),
+                           (["-c", cfg, "cleanup"], False)):
+            with self.subTest(argv=argv):
+                del seen[:]
+                status, _ = self.run_main(argv)
+                self.assertEqual(status, 0)
+                self.assertEqual(seen, [want])
+
+    def test_publish_accepts_verbose(self):
+        cfg = self.write_cfg()
+        status, out = self.run_main(["-c", cfg, "publish", "www", "-v",
+                                     "--no-wait"])
+        self.assertEqual(status, 0, out)
+
     def test_python_m_entry(self):
         proc = subprocess.run([sys.executable, "-B", "-m", "daneutils",
                                "--version"], cwd=ROOT, stdout=subprocess.PIPE,
