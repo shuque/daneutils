@@ -124,9 +124,12 @@ that CA certificate: the issuer name equals the CA subject and the
 signature verifies. cryptography's `verify_directly_issued_by` is used
 when available (version 40 or later); otherwise the signature is
 verified directly with the issuer's public key (RSA PKCS#1 v1.5, ECDSA,
-Ed25519/Ed448). If the signature cannot be checked, the CA is treated as
-not the issuer, so its record is never kept or deleted on the strength
-of a name match alone, and a warning says so.
+Ed25519/Ed448). If the signature cannot be checked, a record is never
+kept or deleted on the strength of a name match alone: the CA does not
+count as the issuer (so the record does not satisfy the served or
+newest safeguards), and a record that would otherwise be deleted as
+expired is kept and reported instead. Every matching CA is checked, and
+each one that could not be checked gets a warning.
 
 Certificate dates are normalized to timezone-aware UTC so that
 comparisons are correct across cryptography versions.
@@ -173,6 +176,7 @@ Each record falls in exactly one class:
 | Type in `params`, matches the served certificate | Keep |
 | Type in `params`, matches the newest certificate | Keep |
 | Type in `params`, matches a certificate still in date | Keep (backout copy) |
+| Type in `params`, matches only expired CA certificates, one of whose signatures could not be checked | Keep and report |
 | Type in `params`, matches only expired certificates | Delete |
 | Type in `params`, matches no known certificate | Report; delete only with `--delete-unmatched` |
 | Type not in `params` | Report; delete only with `--delete-unlisted` |
@@ -221,7 +225,8 @@ Printed without changing anything or the exit status:
 * The served certificate is not the newest and the newest was issued
   more than `stale_after` hours ago: a failed or missed reload (certbot
   will not rerun its hook until the next renewal).
-* The served certificate expires within `expiry_warn_days` (0 disables).
+* The served certificate expires within `expiry_warn_days`, or has
+  already expired (0 disables).
 * Records reported but not deleted.
 * A CA signature that could not be checked.
 
@@ -232,8 +237,10 @@ is nothing to warn about; `-v` prints the analysis anyway.
 
 * 0: success, including "nothing to do".
 * 1: error: bad config, DNS failure, TSIG rejection, unreadable
-  certificates, update refused by the server, served certificate not
-  fetched.
+  certificates, update refused by the server, update outcome unknown
+  (e.g. a timeout; the message says so), served certificate not
+  fetched. Command line usage errors exit 1 too, not argparse's usual
+  2, since 2 means a safeguard refusal (`tlsa_rdata` keeps argparse's 2).
 * 2: a safeguard refused the change; nothing was changed.
 * 3 (`publish` only): published, but propagation not confirmed.
 
@@ -277,9 +284,11 @@ newest" warning is the backstop.
 
 ## Testing
 
-* Offline unit tests (unittest): hashing, matching for all
-  usage/selector/type combinations, keep/delete classification, every
-  safeguard, config parsing and validation, TSIG key file parsing,
+* Offline unit tests (unittest): association data for every
+  selector/matching type pair, record matching on the end-entity path
+  (usage 3) and the CA path (usage 2; usage 1 and 0 share these code
+  paths), keep/delete classification, every safeguard, config parsing
+  and validation, TSIG key file parsing,
   using certificates generated in the tests (RSA, EC, Ed25519; expired
   and in date; a small CA) and a fake DNS layer. The only network used
   is a TLS server the tests start on 127.0.0.1.

@@ -117,7 +117,7 @@ Keys (R = required):
     cacerts              Glob(s) of CA certificate files (PEM, may hold
                          several certificates, like certbot's
                          chain*.pem). Required if params has usage 0
-                         or 2.
+                         or 2; not read otherwise.
     connect_address      Where cleanup connects to fetch the served
                          certificate. Default: host.
     protocol             Only "tls" (the default) is supported.
@@ -143,7 +143,7 @@ subcommand): `--server`, `--params`, `--max-deletions`, and
 daneutils publish LABEL
 -----------------------
 
-    daneutils [-c FILE] publish [--cert FILE] [--no-wait] LABEL
+    daneutils [-c FILE] publish [-v] [--cert FILE] [--no-wait] LABEL
 
 1. Chooses the certificate: `--cert FILE`; else
    `$RENEWED_LINEAGE/cert.pem` if that variable is set (certbot sets it
@@ -172,6 +172,8 @@ Exit status:
     0   published (or already there), and confirmed on every checked
         name server (or --no-wait)
     1   error; the update did not happen or could not be verified
+        (if the update's outcome is unknown, e.g. a timeout, the
+        message says so: rerun publish)
     3   the update succeeded on `server`, but at the time limit some
         name servers were unreachable or still serving old data (a
         warning names them)
@@ -181,6 +183,8 @@ Warnings never change the exit status.
 Example certbot deploy hook (/etc/letsencrypt/renewal-hooks/deploy/):
 
     #!/bin/sh
+    # certbot runs every deploy hook for every renewed lineage.
+    case "$RENEWED_LINEAGE" in */www.example.com) ;; *) exit 0;; esac
     # Exit 3 from publish: published, propagation unconfirmed.
     daneutils publish www || [ $? -eq 3 ] || exit 1
     # Reload the service 2 x TTL (7200 s) from now. Fixed unit name, so
@@ -190,7 +194,11 @@ Example certbot deploy hook (/etc/letsencrypt/renewal-hooks/deploy/):
 
 (The essential lines are `daneutils publish www || [ $? -eq 3 ]` followed
 by the `systemd-run` command; adjust the wrapper to taste. A failed
-publish must not schedule the reload.)
+publish must not schedule the reload.) certbot runs the hooks in
+renewal-hooks/deploy/ after renewing any certificate, so the `case` line
+makes the hook do nothing for other lineages; without it, publish would
+refuse (exit 1) on every other site's renewal. With several services,
+add one `case` branch per lineage.
 
 Why wait 2 x TTL: resolvers may hold the old RRset for up to one TTL.
 Publishing the new record and only then switching the service to the new
@@ -209,8 +217,8 @@ reaches the operator through certbot's own mail or logs; cleanup's
 daneutils cleanup [LABEL ...]
 -----------------------------
 
-    daneutils [-c FILE] [-v] cleanup [--dry-run] [--delete-unmatched]
-                                     [--delete-unlisted] [LABEL ...]
+    daneutils [-c FILE] cleanup [-v] [--dry-run] [--delete-unmatched]
+                                [--delete-unlisted] [LABEL ...]
 
 With no labels, every section of the config file is processed. For each
 service it loads the certificates, fetches the certificate the service
@@ -225,6 +233,8 @@ Keep/delete rules (each record falls in exactly one row):
     In params, matches the served certificate         Keep
     In params, matches the newest certificate         Keep
     In params, matches a certificate still in date    Keep (backout copy)
+    In params, matches only expired CA certificates,  Keep and report
+      one of whose signatures could not be checked
     In params, matches only expired certificates      Delete
     In params, matches no known certificate           Report; delete only
                                                       with --delete-unmatched
@@ -265,20 +275,29 @@ Warnings (printed, exit status unchanged):
   matching only expired certificates can still be deleted.
 * The served certificate is not the newest, and the newest was issued
   more than `stale_after` hours ago: a failed or missed reload.
-* The served certificate expires within `expiry_warn_days`.
+* The served certificate expires within `expiry_warn_days`, or has
+  already expired.
 * Records that were reported but not deleted (unmatched or unlisted).
-* A CA whose signature could not be checked (treated as not the issuer).
+* A CA whose signature could not be checked. It does not count as the
+  issuer of the served or newest certificate, and its records are kept,
+  never deleted.
 
 cleanup prints nothing and exits 0 when there is nothing to delete and
 nothing to warn about, so under a "mail if there is output" wrapper it
-only mails when something happened. `-v` (given before the subcommand,
-`daneutils -v cleanup`) prints the analysis anyway.
+only mails when something happened. `-v` (before or after the
+subcommand) prints the analysis anyway.
+
+If the delete update fails without a definite answer from the server
+(e.g. a timeout), or the read-back after it fails, the outcome is
+unknown and cleanup says so (exit 1); the "Before:" listing in the
+output is the backout copy.
 
 Exit status:
 
     0   success, including "nothing to do"
-    1   error (bad config, DNS failure, update refused by the server,
-        unreadable certificates, served certificate not fetched)
+    1   error (bad command line or config, DNS failure, update refused
+        by the server, unreadable certificates, served certificate not
+        fetched)
     2   a safeguard refused the change; nothing was changed
 
 With several labels, 1 wins over 2, which wins over 0.
@@ -310,8 +329,11 @@ self-signed certificates and serves one from a local TLS server on
 127.0.0.1.
 
     PYTHONPATH=. tools/live_test.py --zone example.com \
-        --server 192.0.2.53 --tsig-keyfile /path/to/key \
+        --server 192.0.2.53 [--tsig-keyfile /path/to/key] \
         [--tsig-keyname NAME] [--label daneutils-test] [--port 44333]
+
+(`--tsig-keyfile` is needed when the primary requires TSIG-signed
+updates.)
 
 Unit tests need no network (apart from a TLS server the tests start on
 127.0.0.1):
