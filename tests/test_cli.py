@@ -8,6 +8,7 @@ import unittest
 import dns.name
 
 from daneutils import cli
+from daneutils.dnsops import DNSError
 from daneutils.tsigkey import KeyFileError
 from tests.certutil import DAY, make_cert, now_utc, write_pem
 from tests.fakedns import FakeDNSClient
@@ -119,6 +120,43 @@ class CliTest(unittest.TestCase):
         status, _ = self.run_main(["-c", cfg, "publish", "www"],
                                   client_factory=factory)
         self.assertEqual(status, 1)
+
+    def test_dns_error_publish(self):
+        cfg = self.write_cfg()
+
+        def factory(c):
+            raise DNSError("cannot resolve")
+        status, _ = self.run_main(["-c", cfg, "publish", "www"],
+                                  client_factory=factory)
+        self.assertEqual(status, 1)
+
+    def test_cleanup_dns_error_continues(self):
+        cfg = self.write_cfg(("a", "b"))
+
+        def factory(c):
+            self.seen.append(c)
+            if c.label == "a":
+                raise DNSError("cannot resolve")
+            return FakeDNSClient()
+        status, _ = self.run_main(["-c", cfg, "cleanup"],
+                                  client_factory=factory)
+        self.assertEqual(status, 1)
+        self.assertEqual([c.label for c in self.seen], ["a", "b"])
+
+    def test_rdata_bad_files(self):
+        bad = os.path.join(self.dir, "notacert.pem")
+        with open(bad, "w") as f:
+            f.write("not a certificate\n")
+        for path in (os.path.join(self.dir, "missing.pem"), bad):
+            err = io.StringIO()
+            orig = sys.stderr
+            sys.stderr = err
+            try:
+                status, _ = self.run_main(["rdata", path, "3", "1", "1"])
+            finally:
+                sys.stderr = orig
+            self.assertEqual(status, 1)
+            self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
 
     def test_cleanup_all_labels_exit_aggregation(self):
         cfg = self.write_cfg(("a", "b"))

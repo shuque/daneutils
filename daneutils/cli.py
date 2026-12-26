@@ -10,7 +10,7 @@ from daneutils import EXIT_ERROR, EXIT_OK, EXIT_REFUSED, __version__
 from daneutils.cleanup import CleanupOptions, run_cleanup
 from daneutils.config import (DEFAULT_CONFIG, ConfigError, ServiceConfig,
                               load_config)
-from daneutils.dnsops import DNSClient, DnspythonClient
+from daneutils.dnsops import DNSClient, DNSError, DnspythonClient
 from daneutils.publish import run_publish
 from daneutils.served import fetch_served_cert
 from daneutils.tlsa import get_rdata
@@ -193,7 +193,7 @@ def main(argv: Optional[List[str]] = None,
         cfg = services[args.label]
         try:
             client = client_factory(cfg)
-        except KeyFileError as exc:
+        except (KeyFileError, DNSError) as exc:
             return _error("%s: %s" % (cfg.label, exc))
         return run_publish(cfg, client, out, cert_arg=args.cert,
                            wait=args.wait)
@@ -206,7 +206,7 @@ def main(argv: Optional[List[str]] = None,
         cfg = services[label]
         try:
             client = client_factory(cfg)
-        except KeyFileError as exc:
+        except (KeyFileError, DNSError) as exc:
             results.append(_error("%s: %s" % (label, exc)))
             continue
         results.append(run_cleanup(cfg, client, fetch, opts, out))
