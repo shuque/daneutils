@@ -62,6 +62,16 @@ class TsigKeyTests(unittest.TestCase):
         with self.assertRaises(KeyFileError):
             parse_keyfile(text)
 
+    def test_syntax_error_reports_line_not_content(self):
+        text = ('key "k" {\n\talgorithm hmac-sha256;\n'
+                '\tsecret "%s;\n};\n' % B64)
+        with self.assertRaises(KeyFileError) as cm:
+            parse_keyfile(text)
+        msg = str(cm.exception)
+        self.assertIn("line 3", msg)
+        for i in range(len(B64) - 3):
+            self.assertNotIn(B64[i:i + 4], msg)
+
     def test_no_key(self):
         with self.assertRaises(KeyFileError):
             parse_keyfile("# nothing here\n")

@@ -40,8 +40,9 @@ def _tokens(text: str) -> List[str]:
     while pos < len(text):
         match = _TOKEN.match(text, pos)
         if not match:
-            raise KeyFileError("syntax error in key file near %r"
-                               % text[pos:pos + 20])
+            # Report only the line: the text could be part of the secret.
+            raise KeyFileError("syntax error in key file at line %d"
+                               % (text.count("\n", 0, pos) + 1))
         pos = match.end()
         if match.group("skip") is not None:
             continue
