@@ -41,6 +41,22 @@ class TsigKeyTests(unittest.TestCase):
         with self.assertRaises(KeyFileError):
             parse_keyfile(text, "c")
 
+    def test_secret_with_slashes_and_plus(self):
+        secret = bytes([0xfb, 0xff, 0xbf, 0xff, 0xff, 0xfe, 0x3f, 0x3f])
+        b64 = base64.b64encode(secret).decode()
+        self.assertIn("/", b64)
+        self.assertIn("+", b64)
+        text = 'key "k" { algorithm hmac-sha256; secret "%s"; };' % b64
+        self.assertEqual(parse_keyfile(text).secret, secret)
+
+    def test_bad_key_name(self):
+        text = 'key "k" { algorithm hmac-sha256; secret "%s"; };' % B64
+        with self.assertRaises(KeyFileError):
+            parse_keyfile(text, "a" * 70)
+        bad = 'key "%s" { algorithm hmac-sha256; secret "%s"; };' % ("a" * 70, B64)
+        with self.assertRaises(KeyFileError):
+            parse_keyfile(bad)
+
     def test_unknown_algorithm(self):
         text = 'key "a" { algorithm hmac-foo; secret "%s"; };' % B64
         with self.assertRaises(KeyFileError):

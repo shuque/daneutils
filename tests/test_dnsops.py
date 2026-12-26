@@ -48,6 +48,8 @@ class BuildTests(unittest.TestCase):
     def test_build_delete(self):
         expected = RRsetView(300, [R1, R2, R3])
         msg = build_delete(ZONE, OWNER, [R2], expected, KEY)
+        for rrset in list(msg.prerequisite) + list(msg.update):
+            self.assertEqual(rrset.ttl, 0)
         for pre in msg.prerequisite:
             self.assertEqual(pre.name, OWNER)
             self.assertEqual(pre.rdclass, dns.rdataclass.IN)

@@ -65,6 +65,10 @@ def format_rrset(owner: dns.name.Name, view: RRsetView) -> List[str]:
             for rec in view.records]
 
 
+# dns.query.tcp raises EOFError when the peer closes the connection
+_NET_ERRORS = (OSError, EOFError, dns.exception.DNSException)
+
+
 class DNSError(Exception):
     """DNS operation failed"""
 
@@ -175,14 +179,14 @@ class DnspythonClient(DNSClient):
     def get_tlsa(self, owner) -> RRsetView:
         try:
             resp = self._query(self.address, owner, dns.rdatatype.TLSA)
-        except (OSError, dns.exception.DNSException) as exc:
+        except _NET_ERRORS as exc:
             raise DNSError("query %s TLSA failed: %s" % (owner, exc))
         return _view_from_response(resp, owner)
 
     def send_update(self, msg) -> None:
         try:
             resp = dns.query.tcp(msg, self.address, timeout=self.timeout)
-        except (OSError, dns.exception.DNSException) as exc:
+        except _NET_ERRORS as exc:
             raise DNSError("update failed: %s" % exc)
         if resp.rcode() != dns.rcode.NOERROR:
             raise UpdateRefused(dns.rcode.to_text(resp.rcode()))
@@ -190,7 +194,7 @@ class DnspythonClient(DNSClient):
     def zone_ns(self, zone) -> Dict[dns.name.Name, List[str]]:
         try:
             resp = self._query(self.address, zone, dns.rdatatype.NS)
-        except (OSError, dns.exception.DNSException) as exc:
+        except _NET_ERRORS as exc:
             raise DNSError("query %s NS failed: %s" % (zone, exc))
         rrset = resp.get_rrset(resp.answer, zone, dns.rdataclass.IN,
                                dns.rdatatype.NS)
@@ -211,6 +215,6 @@ class DnspythonClient(DNSClient):
     def tlsa_at(self, address: str, owner) -> Optional[RRsetView]:
         try:
             resp = self._query(address, owner, dns.rdatatype.TLSA)
-        except (OSError, DNSError, dns.exception.DNSException):
+        except _NET_ERRORS + (DNSError,):
             return None
         return _view_from_response(resp, owner)

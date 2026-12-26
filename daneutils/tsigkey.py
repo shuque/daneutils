@@ -7,6 +7,7 @@ import binascii
 import re
 from typing import Dict, List, Optional, Tuple
 
+import dns.exception
 import dns.name
 import dns.tsig
 
@@ -87,10 +88,14 @@ def parse_keyfile(text: str, keyname: Optional[str] = None) -> dns.tsig.Key:
                                % ", ".join(k[0] for k in keys))
         name, fields = keys[0]
     else:
-        wanted = dns.name.from_text(keyname)
-        for name, fields in keys:
-            if dns.name.from_text(name) == wanted:
-                break
+        try:
+            wanted = dns.name.from_text(keyname)
+            matches = [(n, f) for n, f in keys
+                       if dns.name.from_text(n) == wanted]
+        except dns.exception.DNSException as exc:
+            raise KeyFileError("invalid key name: %s" % exc)
+        if matches:
+            name, fields = matches[0]
         else:
             raise KeyFileError("key %s not found in key file (have: %s)"
                                % (keyname, ", ".join(k[0] for k in keys)))
@@ -103,8 +108,7 @@ def parse_keyfile(text: str, keyname: Optional[str] = None) -> dns.tsig.Key:
     try:
         base64.b64decode(fields["secret"], validate=True)
         return dns.tsig.Key(name, fields["secret"], ALGORITHMS[algname])
-    except (binascii.Error, ValueError, dns.name.NameTooLong,
-            dns.name.EmptyLabel) as exc:
+    except (binascii.Error, ValueError, dns.exception.DNSException) as exc:
         raise KeyFileError("key %s: invalid key (%s)" % (name, exc))
 
 
