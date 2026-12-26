@@ -6,7 +6,8 @@ import dns.name
 import dns.rdataclass
 import dns.rdatatype
 
-from daneutils.dnsops import (DNSClient, RRsetView, TLSARecord, UpdateRefused)
+from daneutils.dnsops import (DNSClient, DNSError, RRsetView, TLSARecord,
+                              UpdateRefused)
 
 PerAddress = Union[None, RRsetView, Callable[[int], Optional[RRsetView]]]
 
@@ -14,7 +15,9 @@ PerAddress = Union[None, RRsetView, Callable[[int], Optional[RRsetView]]]
 class FakeDNSClient(DNSClient):
     """Applies real UpdateMessage objects to an in-memory TLSA store."""
 
-    def __init__(self) -> None:
+    def __init__(self, key=None) -> None:
+        self.key = key
+        self.zone_ns_error = None  # type: Optional[str]
         self.rrsets = {}  # type: Dict[dns.name.Name, RRsetView]
         self.sent = []  # type: List[object]
         self.ns = {}  # type: Dict[dns.name.Name, List[str]]
@@ -32,6 +35,8 @@ class FakeDNSClient(DNSClient):
         return RRsetView(view.ttl, list(view.records))
 
     def zone_ns(self, zone) -> Dict[dns.name.Name, List[str]]:
+        if self.zone_ns_error is not None:
+            raise DNSError(self.zone_ns_error)
         return {name: list(addrs) for name, addrs in self.ns.items()}
 
     def tlsa_at(self, address: str, owner) -> Optional[RRsetView]:

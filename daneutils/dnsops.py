@@ -115,6 +115,9 @@ def build_delete(zone, owner, records: List[TLSARecord], expected: RRsetView,
 class DNSClient:
     """What the runners need from DNS; tests substitute a fake"""
 
+    # TSIG key used to sign updates built for this client
+    key = None  # type: Optional[dns.tsig.Key]
+
     def get_tlsa(self, owner) -> RRsetView:
         raise NotImplementedError
 

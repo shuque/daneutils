@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import dns.name
-import dns.rdataclass
+import dns.tsig
 
 from daneutils.config import load_config
 from daneutils.dnsops import (RRsetView, TLSARecord, UpdateRefused,
@@ -95,9 +95,9 @@ class PublishTest(unittest.TestCase):
         self.assertIn(rec(self.cur).text(), out)
 
     def test_already_present_no_update(self):
-        both = RRsetView(7200, [rec(self.prev), rec(self.cur)])
-        self.client.rrsets[OWNER] = both
-        self.confirm_all(both)
+        self.client.rrsets[OWNER] = RRsetView(
+            7200, [rec(self.prev), rec(self.cur)])
+        self.confirm_all(RRsetView(7200, [rec(self.prev), rec(self.cur)]))
         status, out = self.run_pub()
         self.assertEqual(status, 0, out)
         self.assertEqual(self.client.sent, [])
@@ -121,10 +121,16 @@ class PublishTest(unittest.TestCase):
         self.assertIn("TTL", out)
 
     def test_renewed_lineage_used(self):
-        self.confirm_all(RRsetView(7200, [rec(self.cur)]))
-        status, out = self.run_pub(env={"RENEWED_LINEAGE": self.live})
+        # lineage points at the older cert: it must win over "newest"
+        pdir = os.path.join(self.dir, "live-prev")
+        os.makedirs(pdir)
+        os.symlink(os.path.join(self.arch, "cert10.pem"),
+                   os.path.join(pdir, "cert.pem"))
+        self.confirm_all(RRsetView(7200, [rec(self.prev)]))
+        status, out = self.run_pub(env={"RENEWED_LINEAGE": pdir})
         self.assertEqual(status, 0, out)
-        self.assertEqual(self.added(self.client.sent[0])[0][1], rec(self.cur))
+        self.assertEqual(self.added(self.client.sent[0])[0][1],
+                         rec(self.prev))
 
     def test_renewed_lineage_not_in_certs_refused(self):
         other, _ = make_cert("other")
@@ -149,6 +155,40 @@ class PublishTest(unittest.TestCase):
         status, out = self.run_pub()
         self.assertEqual(status, 0, out)
         self.assertEqual(self.added(self.client.sent[0])[0][1], rec(self.cur))
+
+    def test_newest_by_dates_names_swapped(self):
+        # now the lexically greatest name is also the newest; swap so the
+        # lexically greatest is the older one
+        os.rename(os.path.join(self.arch, "cert9.pem"),
+                  os.path.join(self.arch, "cert0.pem"))
+        os.rename(os.path.join(self.arch, "cert10.pem"),
+                  os.path.join(self.arch, "cert9.pem"))
+        self.confirm_all(RRsetView(7200, [rec(self.cur)]))
+        status, out = self.run_pub()
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.added(self.client.sent[0])[0][1], rec(self.cur))
+
+    def test_zone_ns_error_is_unconfirmed(self):
+        self.client.zone_ns_error = "SERVFAIL"
+        status, out = self.run_pub()
+        self.assertEqual(status, 3, out)
+        self.assertIn("WARNING", out)
+        self.assertIn("SERVFAIL", out)
+
+    def test_zone_ns_error_when_already_published(self):
+        self.client.rrsets[OWNER] = RRsetView(7200, [rec(self.cur)])
+        self.client.zone_ns_error = "SERVFAIL"
+        status, out = self.run_pub()
+        self.assertEqual(status, 3, out)
+        self.assertEqual(self.client.sent, [])
+
+    def test_update_is_signed_with_client_key(self):
+        key = dns.tsig.Key("k.example.com.", b"secret", "hmac-sha256")
+        self.client.key = key
+        status, out = self.run_pub(wait=False)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.client.sent[0].keyname, key.name)
+        self.assertTrue(self.client.sent[0].had_tsig)
 
     def test_update_refused_is_error(self):
         self.client.fail_next_update = "REFUSED"

@@ -4,8 +4,6 @@ import os
 import time
 from typing import Callable, List, Mapping, Optional, TextIO
 
-import dns.name
-
 from daneutils import EXIT_ERROR, EXIT_OK, EXIT_UNCONFIRMED
 from daneutils.certs import (CertError, CertFile, issued_by, load_ca_certs,
                              load_ee_certs, load_pem_certs, newest)
@@ -60,7 +58,12 @@ def _contains_all(view: Optional[RRsetView],
 
 def _propagate(cfg: ServiceConfig, client: DNSClient, wanted, out: TextIO,
                poll_interval: float, sleep, clock) -> int:
-    ns = client.zone_ns(cfg.zone)
+    try:
+        ns = client.zone_ns(cfg.zone)
+    except DNSError as exc:
+        print("WARNING: cannot get NS set for %s: %s; propagation "
+              "unconfirmed" % (cfg.zone, exc), file=out)
+        return EXIT_UNCONFIRMED
     if not ns:
         print("WARNING: no name servers found for %s; propagation "
               "unconfirmed" % cfg.zone, file=out)
@@ -116,8 +119,9 @@ def _publish(cfg, client, out, cert_arg, env, wait, poll_interval, sleep,
     missing = [r for r in wanted if r not in current.records]
     if not missing:
         print("already published; nothing to do", file=out)
+        print("RRset:", file=out)
         for line in format_rrset(owner, current):
-            print(line, file=out)
+            print("  " + line, file=out)
     else:
         if current.exists:
             ttl = current.ttl
@@ -127,8 +131,8 @@ def _publish(cfg, client, out, cert_arg, env, wait, poll_interval, sleep,
                       file=out)
         else:
             ttl = cfg.ttl
-        key = getattr(client, "key", None)
-        client.send_update(build_add(cfg.zone, owner, ttl, missing, key))
+        client.send_update(build_add(cfg.zone, owner, ttl, missing,
+                                     client.key))
         print("Added:", file=out)
         for rec in missing:
             print("  %s %d IN TLSA %s" % (owner, ttl, rec.text()), file=out)
