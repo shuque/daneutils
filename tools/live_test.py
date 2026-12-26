@@ -26,7 +26,7 @@ import sys
 import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Callable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import dns.name
 import dns.rdatatype
@@ -189,16 +189,18 @@ class LiveTest:
                show_output: bool = False) -> str:
         """Run a command; fail unless the exit code is acceptable"""
         rc, out, err = self.run(argv)
+        shown = False
         if show_output and (out or err):
             self.say("  --- output of: %s (exit %d)" % (self.cmd_text(argv),
                                                         rc))
             for line in (out + err).splitlines():
                 self.say("  | " + line)
+            shown = True
         if rc not in codes:
             self.fail("%s (exit %d, wanted %s)"
                       % (desc, rc, "/".join(str(c) for c in codes)),
-                      "\n".join("  | " + ln
-                                for ln in (out + err).splitlines()))
+                      "" if shown else "\n".join(
+                          "  | " + ln for ln in (out + err).splitlines()))
         return out
 
     def rrset(self) -> List[str]:
@@ -285,12 +287,11 @@ class LiveTest:
                     ["publish", label, "--cert", self.certs["B"],
                      "--no-wait"], (EXIT_OK,))
         self.passed("publish --cert B --no-wait")
-        out = self.expect("publish C with propagation",
+        self.expect("publish C with propagation",
                           ["publish", label, "--cert", self.certs["C"]],
                           (EXIT_OK, EXIT_UNCONFIRMED), show_output=True)
         self.passed("publish --cert C (propagation; see output above for "
                     "any unconfirmed name servers)")
-        del out
         self.check_rrset("RRset is {B, C}", [b, c])
 
         # Step 4
@@ -312,8 +313,11 @@ class LiveTest:
         self.check_rrset("publish A gives {A, B, C}", [a, b, c])
         out = self.expect("cleanup --dry-run",
                           ["cleanup", "--dry-run", label], (EXIT_OK,))
-        if "Would delete" not in out or a not in out.lower():
-            self.fail("cleanup --dry-run should say 'Would delete' A", out)
+        _, sep, tail = out.partition("Would delete:")
+        tail = tail.lower()
+        if not sep or a not in tail or b in tail or c in tail:
+            self.fail("cleanup --dry-run should say 'Would delete' A only",
+                      out)
         self.check_rrset("cleanup --dry-run said 'Would delete' A and left "
                          "the RRset unchanged", [a, b, c])
         self.expect("cleanup", ["cleanup", label], (EXIT_OK,))
@@ -326,7 +330,8 @@ class LiveTest:
                      "-o", "params=3 0 1", "--no-wait"], (EXIT_OK,))
         self.check_rrset("publish added a 3 0 1 record", [b, c, extra])
         out = self.expect("cleanup", ["cleanup", label], (EXIT_OK,))
-        if extra not in out.lower() or "Deleted" in out:
+        if ("kept (not managed): " + extra not in out.lower()
+                or "Deleted" in out):
             self.fail("cleanup should report the 3 0 1 record and keep it",
                       out)
         self.check_rrset("cleanup reported the 3 0 1 record and kept it",
@@ -343,25 +348,32 @@ class LiveTest:
         if rc != EXIT_ERROR:
             self.fail("cleanup with the server stopped should exit 1 "
                       "(got %d)" % rc, out + err)
-        self.check_rrset("cleanup with the server stopped: exit 1, RRset "
+        if "127.0.0.1:%d" % self.args.port not in out + err:
+            self.fail("cleanup with the server stopped exited 1 but not "
+                      "because of the fetch failure", out + err)
+        self.check_rrset("cleanup with the server stopped: exit 1 (fetch "
+                         "failure), RRset "
                          "unchanged", [b, c])
 
     # -- teardown --
 
-    def teardown(self) -> None:
+    def teardown(self) -> bool:
+        """Clean up; return False if DNS records may have been left behind"""
         if self.server is not None:
             self.server.stop()
             self.server = None
         if not self.owner_clean_at_start:
             self.say("teardown: owner %s was not confirmed empty at start; "
                      "NOT touching any DNS records" % self.owner)
+            good = True
         else:
-            self._delete_all()
+            good = self._delete_all()
         if self.tmp:
             shutil.rmtree(self.tmp, ignore_errors=True)
             self.say("teardown: removed temp dir %s" % self.tmp)
+        return good
 
-    def _delete_all(self) -> None:
+    def _delete_all(self) -> bool:
         self.say("teardown: deleting the TLSA RRset at %s" % self.owner)
         try:
             msg = dns.update.UpdateMessage(self.zone)
@@ -371,16 +383,20 @@ class LiveTest:
             self.client.send_update(msg)
             view = self.client.get_tlsa(self.owner)
         except (DNSError, OSError) as exc:
-            self.say("teardown: FAILED (%s); remove TLSA records at %s "
-                     "by hand" % (exc, self.owner))
-            return
+            self.n += 1
+            self.say("FAIL  step %d: teardown (%s); remove TLSA records at "
+                     "%s by hand" % (self.n, exc, self.owner))
+            return False
+        self.n += 1
         if view.exists:
-            self.say("teardown: FAILED, records remain at %s; remove them "
-                     "by hand:" % self.owner)
+            self.say("FAIL  step %d: teardown: records remain at %s; remove "
+                     "them by hand:" % (self.n, self.owner))
             for rec in view.records:
                 self.say("  " + rec.text())
-        else:
-            self.say("teardown: PASS, %s has no TLSA records" % self.owner)
+            return False
+        self.say("PASS  step %d: teardown: %s has no TLSA records"
+                 % (self.n, self.owner))
+        return True
 
 
 def process_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -415,10 +431,12 @@ def run_live(args: argparse.Namespace) -> int:
         ok = True
     except StepFailed:
         pass
-    except (DNSError, KeyFileError, OSError) as exc:
-        print("FAIL  unexpected error: %s" % exc, flush=True)
+    except Exception as exc:
+        print("FAIL  unexpected error: %s: %s" % (type(exc).__name__, exc),
+              flush=True)
     finally:
-        test.teardown()
+        teardown_ok = test.teardown()
+    ok = ok and teardown_ok
     print("RESULT: %s" % ("all steps passed" if ok else "FAILED"))
     return 0 if ok else 1
 
