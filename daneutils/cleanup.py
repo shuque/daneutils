@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Optional, TextIO
+from typing import Callable, List, Optional, TextIO
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 
 from daneutils import EXIT_ERROR, EXIT_OK, EXIT_REFUSED
 from daneutils.certs import CertError, load_ca_certs, load_ee_certs
@@ -32,13 +33,25 @@ def run_cleanup(cfg: ServiceConfig, client: DNSClient,
         now = datetime.now(timezone.utc)
     try:
         return _cleanup(cfg, client, fetch, opts, out, now)
-    except UpdateRefused as exc:
-        print("error: update refused (the RRset may have changed since it "
-              "was read): %s; nothing was deleted" % exc, file=out)
-        return EXIT_ERROR
-    except (CertError, FetchError, DNSError, KeyFileError) as exc:
+    # ValueError/UnsupportedAlgorithm: e.g. a certificate whose key type
+    # cryptography can't handle
+    except (CertError, FetchError, DNSError, KeyFileError, ValueError,
+            UnsupportedAlgorithm) as exc:
         print("error: %s" % exc, file=out)
         return EXIT_ERROR
+
+
+# rcodes for a failed prerequisite: the RRset differs from what was read
+_PREREQ_RCODES = ("NXRRSET", "YXRRSET")
+_BACKOUT = 'the "Before:" listing above is the backout copy'
+
+
+def _refused_text(exc: UpdateRefused) -> str:
+    """'update refused: RCODE', with a hint if a prerequisite failed"""
+    text = "update refused: %s" % exc.rcode_text
+    if exc.rcode_text in _PREREQ_RCODES:
+        text += " (the RRset may have changed since it was read)"
+    return text
 
 
 def _lines(out: TextIO, owner, view) -> None:
@@ -70,7 +83,9 @@ def _print_deletions(cfg, plan, label, out: TextIO) -> None:
 
 def _cleanup(cfg, client, fetch, opts, out, now) -> int:
     ee_certs = load_ee_certs(cfg.certs)
-    ca_certs = load_ca_certs(cfg.cacerts) if cfg.cacerts else []
+    ca_certs = []  # type: List[x509.Certificate]
+    if cfg.cacerts and any(p.usage in (0, 2) for p in cfg.params):
+        ca_certs = load_ca_certs(cfg.cacerts)
     served = fetch(cfg)
     rrset = client.get_tlsa(cfg.owner)
     plan = plan_cleanup(
@@ -93,9 +108,22 @@ def _cleanup(cfg, client, fetch, opts, out, now) -> int:
         return EXIT_OK
     msg = build_delete(cfg.zone, cfg.owner, plan.deletions, rrset,
                        client.key)
-    client.send_update(msg)
+    try:
+        client.send_update(msg)
+    except UpdateRefused as exc:
+        print("error: %s; nothing was deleted" % _refused_text(exc), file=out)
+        return EXIT_ERROR
+    except DNSError as exc:
+        print("error: update failed, outcome unknown (the deletion may have "
+              "been applied): %s; %s" % (exc, _BACKOUT), file=out)
+        return EXIT_ERROR
     _print_deletions(cfg, plan, "Deleted", out)
-    after = client.get_tlsa(cfg.owner)
+    try:
+        after = client.get_tlsa(cfg.owner)
+    except DNSError as exc:
+        print("error: deletion sent, but it could not be confirmed: "
+              "read-back failed: %s; %s" % (exc, _BACKOUT), file=out)
+        return EXIT_ERROR
     print("After:", file=out)
     _lines(out, cfg.owner, after)
     still = [r for r in plan.deletions if r in after.records]

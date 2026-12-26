@@ -2,12 +2,14 @@ import io
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import dns.name
 import dns.tsig
+from cryptography.exceptions import UnsupportedAlgorithm
 
 from daneutils.config import load_config
-from daneutils.dnsops import (RRsetView, TLSARecord, UpdateRefused,
+from daneutils.dnsops import (DNSError, RRsetView, TLSARecord, UpdateRefused,
                               build_delete)
 from daneutils.publish import run_publish
 from daneutils.tlsa import association_data
@@ -195,6 +197,37 @@ class PublishTest(unittest.TestCase):
         status, out = self.run_pub()
         self.assertEqual(status, 1)
         self.assertIn("REFUSED", out)
+        self.assertEqual(out.count("update refused"), 1, out)
+        self.assertNotIn("outcome unknown", out)
+
+    def test_update_failure_outcome_unknown(self):
+        self.client.update_error = DNSError("127.0.0.1: timed out")
+        status, out = self.run_pub()
+        self.assertEqual(status, 1)
+        self.assertIn("outcome unknown", out)
+        self.assertIn("timed out", out)
+        self.assertIn("rerun publish", out)
+
+    def test_readback_failure_after_update(self):
+        self.client.readback_error = "127.0.0.1: timed out"
+        status, out = self.run_pub()
+        self.assertEqual(status, 1)
+        self.assertIn("could not be confirmed", out)
+        self.assertIn("rerun publish", out)
+
+    def test_cacerts_not_loaded_without_ca_usage(self):
+        cfg = self.cfg(cacerts=os.path.join(self.dir, "nochain*.pem"))
+        status, out = self.run_pub(cfg=cfg, wait=False)
+        self.assertEqual(status, 0, out)
+
+    def test_unsupported_key_is_error(self):
+        with mock.patch("daneutils.publish.association_data",
+                        side_effect=UnsupportedAlgorithm("unsupported key")):
+            status, out = self.run_pub(wait=False)
+        self.assertEqual(status, 1)
+        self.assertIn("error:", out)
+        self.assertIn("unsupported key", out)
+        self.assertEqual(self.client.sent, [])
 
     def test_readback_missing_is_error(self):
         self.client.drop_updates = True

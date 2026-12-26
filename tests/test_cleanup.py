@@ -3,13 +3,15 @@ import os
 import tempfile
 import unittest
 from datetime import timedelta
+from unittest import mock
 
 import dns.name
+from cryptography.exceptions import UnsupportedAlgorithm
 
 from daneutils import EXIT_ERROR, EXIT_OK, EXIT_REFUSED
 from daneutils.cleanup import CleanupOptions, run_cleanup
 from daneutils.config import load_config
-from daneutils.dnsops import RRsetView, TLSARecord
+from daneutils.dnsops import DNSError, RRsetView, TLSARecord
 from daneutils.served import FetchError
 from daneutils.tlsa import association_data
 from tests.certutil import DAY, make_cert, now_utc, write_pem
@@ -146,7 +148,62 @@ class CleanupTest(unittest.TestCase):
         status, text = self.run_cl()
         self.assertEqual(status, EXIT_ERROR)
         self.assertIn("nothing was deleted", text)
+        self.assertIn("changed since it was read", text)
+        self.assertEqual(text.count("update refused"), 1, text)
         self.assertIn(R(self.old), self.client.rrsets[OWNER].records)
+
+    def test_refused_rcode_has_no_concurrent_change_hint(self):
+        self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),
+                                         R(self.cur))
+        self.client.fail_next_update = "REFUSED"
+        status, text = self.run_cl()
+        self.assertEqual(status, EXIT_ERROR)
+        self.assertEqual(text.count("update refused"), 1, text)
+        self.assertEqual(text.count("REFUSED"), 1, text)
+        self.assertNotIn("changed since", text)
+        self.assertIn("nothing was deleted", text)
+
+    def test_update_failure_outcome_unknown(self):
+        self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),
+                                         R(self.cur))
+        self.client.update_error = DNSError("127.0.0.1: timed out")
+        status, text = self.run_cl()
+        self.assertEqual(status, EXIT_ERROR)
+        self.assertIn("outcome unknown", text)
+        self.assertIn("timed out", text)
+        self.assertIn("Before:", text)
+        self.assertIn("backout", text)
+        self.assertNotIn("nothing was deleted", text)
+
+    def test_readback_failure_after_update(self):
+        self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),
+                                         R(self.cur))
+        self.client.readback_error = "127.0.0.1: timed out"
+        status, text = self.run_cl()
+        self.assertEqual(status, EXIT_ERROR)
+        self.assertIn("could not be confirmed", text)
+        self.assertIn("timed out", text)
+        self.assertIn("backout", text)
+
+    def test_cacerts_not_loaded_without_ca_usage(self):
+        self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),
+                                         R(self.cur))
+        cfg = self.cfg(cacerts=os.path.join(self.dir, "nochain*.pem"))
+        status, text = self.run_cl(cfg=cfg)
+        self.assertEqual(status, EXIT_OK, text)
+        self.assertEqual(len(self.client.sent), 1)
+
+    def test_unsupported_served_key_is_error(self):
+        self.client.rrsets[OWNER] = view(R(self.prev), R(self.cur))
+        served = mock.Mock()
+        served.public_bytes.return_value = b"not a real certificate"
+        served.public_key.side_effect = UnsupportedAlgorithm(
+            "unsupported key type")
+        status, text = self.run_cl(fetch=lambda c: served)
+        self.assertEqual(status, EXIT_ERROR)
+        self.assertIn("error:", text)
+        self.assertIn("unsupported key type", text)
+        self.assertEqual(self.client.sent, [])
 
     def test_dropped_update_fails_readback(self):
         self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),

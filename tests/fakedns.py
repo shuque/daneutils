@@ -25,10 +25,17 @@ class FakeDNSClient(DNSClient):
         self.attempts = {}  # type: Dict[str, int]
         self.tlsa_at_calls = []  # type: List[str]
         self.fail_next_update = None  # type: Optional[str]
+        # raised by the next send_update instead of applying it
+        self.update_error = None  # type: Optional[Exception]
+        # get_tlsa raises DNSError(readback_error) once an update applied
+        self.readback_error = None  # type: Optional[str]
+        self.applied = 0
         self.drop_updates = False
         self.before_update = None  # type: Optional[Callable[[FakeDNSClient], None]]
 
     def get_tlsa(self, owner) -> RRsetView:
+        if self.readback_error is not None and self.applied:
+            raise DNSError(self.readback_error)
         view = self.rrsets.get(owner)
         if view is None:
             return RRsetView(None, [])
@@ -97,6 +104,10 @@ class FakeDNSClient(DNSClient):
         if self.fail_next_update is not None:
             text, self.fail_next_update = self.fail_next_update, None
             raise UpdateRefused(text)
+        if self.update_error is not None:
+            exc, self.update_error = self.update_error, None
+            raise exc
         self._check_prerequisites(msg)
         if not self.drop_updates:
             self._apply_updates(msg)
+        self.applied += 1

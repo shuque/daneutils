@@ -4,12 +4,14 @@ import os
 import time
 from typing import Callable, List, Mapping, Optional, TextIO
 
+from cryptography.exceptions import UnsupportedAlgorithm
+
 from daneutils import EXIT_ERROR, EXIT_OK, EXIT_UNCONFIRMED
 from daneutils.certs import (CertError, CertFile, issued_by, load_ca_certs,
                              load_ee_certs, load_pem_certs, newest)
 from daneutils.config import ServiceConfig
 from daneutils.dnsops import (DNSClient, DNSError, RRsetView, TLSARecord,
-                              build_add, format_rrset)
+                              UpdateRefused, build_add, format_rrset)
 from daneutils.tlsa import association_data
 from daneutils.tsigkey import KeyFileError
 
@@ -102,7 +104,10 @@ def run_publish(cfg: ServiceConfig, client: DNSClient, out: TextIO,
     try:
         return _publish(cfg, client, out, cert_arg, env, wait, poll_interval,
                         sleep, clock)
-    except (CertError, DNSError, KeyFileError) as exc:
+    # ValueError/UnsupportedAlgorithm: e.g. a certificate whose key type
+    # cryptography can't handle
+    except (CertError, DNSError, KeyFileError, ValueError,
+            UnsupportedAlgorithm) as exc:
         print("error: %s" % exc, file=out)
         return EXIT_ERROR
 
@@ -131,12 +136,24 @@ def _publish(cfg, client, out, cert_arg, env, wait, poll_interval, sleep,
                       file=out)
         else:
             ttl = cfg.ttl
-        client.send_update(build_add(cfg.zone, owner, ttl, missing,
-                                     client.key))
+        try:
+            client.send_update(build_add(cfg.zone, owner, ttl, missing,
+                                         client.key))
+        except UpdateRefused:
+            raise  # a definite answer: nothing was added
+        except DNSError as exc:
+            print("error: update failed, outcome unknown (the records may "
+                  "have been added): %s; rerun publish" % exc, file=out)
+            return EXIT_ERROR
         print("Added:", file=out)
         for rec in missing:
             print("  %s %d IN TLSA %s" % (owner, ttl, rec.text()), file=out)
-        after = client.get_tlsa(owner)
+        try:
+            after = client.get_tlsa(owner)
+        except DNSError as exc:
+            print("error: update sent, but it could not be confirmed: "
+                  "read-back failed: %s; rerun publish" % exc, file=out)
+            return EXIT_ERROR
         absent = [r for r in wanted if r not in after.records]
         if absent:
             raise DNSError("read-back: record(s) not present after update: "
