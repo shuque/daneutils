@@ -41,6 +41,43 @@ Installation:
 
       This installs the `daneutils` and `tlsa_rdata` commands.
 
+    * System-wide, as root (certbot hooks and cron jobs run as root):
+
+        python3 -m pip install --no-deps .
+
+      --no-deps makes pip use the dnspython and cryptography already
+      installed (e.g. from the distribution's packages), instead of
+      fetching its own copies from PyPI. pip then does not check their
+      versions, so check them against the list above first:
+
+        python3 -m pip list | grep -i -E '^(dnspython|cryptography) '
+
+      If they are missing or too old, leave out --no-deps. Long-term
+      support distributions often package a dnspython older than
+      2.7.0; pip then installs a newer one under /usr/local, which
+      takes precedence and leaves the distribution's package alone.
+      Even with --no-deps, pip needs to reach PyPI: it downloads
+      setuptools (61 or later) into a temporary build environment.
+
+      On RHEL, Fedora, Debian and Ubuntu, pip run as root installs
+      under /usr/local, outside the distribution-managed tree, and the
+      commands go in /usr/local/bin. On Debian 12 and Ubuntu 23.04 and
+      later, pip also needs --break-system-packages to install into
+      the system Python.
+
+      The examples below run plain `daneutils`. Whether that works
+      from cron or a certbot hook depends on the PATH they run with,
+      which varies by system: /usr/local/bin is often not in cron's
+      PATH (RHEL's /etc/crontab, for one, leaves it out). If in doubt,
+      use the full path, /usr/local/bin/daneutils.
+
+      Building in a checkout as root leaves root-owned build/ and
+      *.egg-info directories in it. To avoid that, build a wheel as
+      yourself and install that as root:
+
+        python3 -m pip wheel --no-deps -w dist .
+        python3 -m pip install --no-deps dist/daneutils-0.1.0-py3-none-any.whl
+
     * Or run from a checkout: `python3 -m daneutils ...`
 
 
