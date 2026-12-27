@@ -121,9 +121,15 @@ def _publish(cfg, client, out, cert_arg, env, wait, poll_interval, sleep,
     wanted = desired_records(cfg, cert)
     print("Certificate: %s" % cert.path, file=out)
     current = client.get_tlsa(owner)
+    present = [r for r in wanted if r in current.records]
     missing = [r for r in wanted if r not in current.records]
+    if present:
+        print("Already published%s:"
+              % ("" if missing else " (nothing to do)"), file=out)
+        for rec in present:
+            print("  %s %d IN TLSA %s" % (owner, current.ttl, rec.text()),
+                  file=out)
     if not missing:
-        print("already published; nothing to do", file=out)
         print("RRset:", file=out)
         for line in format_rrset(owner, current):
             print("  " + line, file=out)

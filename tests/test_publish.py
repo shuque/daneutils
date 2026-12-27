@@ -103,7 +103,32 @@ class PublishTest(unittest.TestCase):
         status, out = self.run_pub()
         self.assertEqual(status, 0, out)
         self.assertEqual(self.client.sent, [])
-        self.assertIn("already published", out)
+        head, sep, rrset = out.partition("\nRRset:\n")
+        self.assertTrue(sep, out)
+        self.assertIn("Already published (nothing to do):", head)
+        self.assertIn(rec(self.cur).text(), head)
+        self.assertNotIn(rec(self.prev).text(), head)
+        self.assertIn(rec(self.prev).text(), rrset)
+
+    def test_partly_published_lists_present_and_added(self):
+        ca, ca_key = make_cert("ca", is_ca=True)
+        leaf, _ = make_cert("leaf", issuer=(ca, ca_key))
+        os.remove(os.path.join(self.arch, "cert9.pem"))
+        os.remove(os.path.join(self.arch, "cert10.pem"))
+        write_pem(os.path.join(self.arch, "cert1.pem"), leaf)
+        write_pem(os.path.join(self.arch, "chain1.pem"), ca)
+        cfg = self.cfg(params="3 1 1 2 1 1",
+                       cacerts=os.path.join(self.arch, "chain*.pem"))
+        self.client.rrsets[OWNER] = RRsetView(7200, [rec(leaf, 3, 1, 1)])
+        status, out = self.run_pub(cfg=cfg, wait=False)
+        self.assertEqual(status, 0, out)
+        present, sep, added = out.partition("\nAdded:\n")
+        self.assertTrue(sep, out)
+        self.assertIn("Already published:", present)
+        self.assertNotIn("nothing to do", present)
+        self.assertIn(rec(leaf, 3, 1, 1).text(), present)
+        self.assertNotIn(rec(ca, 2, 1, 1).text(), present)
+        self.assertIn(rec(ca, 2, 1, 1).text(), added.split("RRset now:")[0])
 
     def test_new_rrset_uses_config_ttl(self):
         self.confirm_all(RRsetView(7200, [rec(self.cur)]))
