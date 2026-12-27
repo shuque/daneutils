@@ -64,6 +64,7 @@ def _report(cfg: ServiceConfig, plan: CleanupPlan, rrset, out: TextIO) -> None:
     print("[%s] %s" % (cfg.label, owner), file=out)
     print("Before:", file=out)
     _lines(out, owner, rrset)
+    print("Actions:", file=out)
     for v in plan.verdicts:
         line = "  %s: %s" % (v.action.value, v.record.text())
         if v.note:

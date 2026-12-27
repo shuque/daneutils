@@ -81,6 +81,18 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(status, EXIT_OK)
         self.assertIn("Before:", text)
 
+    def test_actions_heading_between_rrset_and_verdicts(self):
+        self.client.rrsets[OWNER] = view(R(self.old), R(self.prev),
+                                         R(self.cur))
+        status, text = self.run_cl(dry_run=True)
+        self.assertEqual(status, EXIT_OK)
+        lines = text.splitlines()
+        i = lines.index("Actions:")
+        self.assertGreater(i, lines.index("Before:"))
+        self.assertTrue(all(" IN TLSA " in l
+                            for l in lines[lines.index("Before:") + 1:i]))
+        self.assertTrue(lines[i + 1].startswith("  delete "), lines[i + 1])
+
     def test_deletes_expired(self):
         before = [R(self.old), R(self.prev), R(self.cur)]
         self.client.rrsets[OWNER] = view(*before)
