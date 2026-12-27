@@ -16,10 +16,10 @@ records. The `daneutils` command has three subcommands:
   when there is nothing to do, and it refuses to change anything if
   that could leave the served certificate without a matching record.
 
-They are written for services whose certificate (and key) change at
-every renewal, so that every renewal is a DANE key rollover. Version
-0.1.0 is for TLS services such as HTTPS. SMTP/STARTTLS is not
-supported yet (see DESIGN.md).
+They are written to make it easier for services whose certificate (and
+key) change at every renewal, so that every renewal needs a DANE record
+update too. Version 0.1.0 is for TLS services such as HTTPS. SMTP/STARTTLS
+is planned to be supported in the future (see DESIGN.md).
 
 DESIGN.md describes the design, the rules and the reasoning.
 
@@ -31,7 +31,7 @@ Pre-requisites:
 	    Both are usually packaged by Linux distributions, e.g.
 	    python3-dns and python3-cryptography
 
-No BIND tools are needed: updates are sent directly by dnspython.
+No external tools are needed: updates are sent directly by dnspython.
 
 Installation:
 
@@ -70,7 +70,8 @@ Example runs:
 Configuration
 -------------
 
-`publish` and `cleanup` read an INI file, by default /etc/daneutils.conf
+`publish` and `cleanup` read an INI file, by default
+/usr/local/etc/daneutils.conf
 (`-c FILE` selects another; it comes before the subcommand). There is
 one section per service; the section name is the label you give on the
 command line. `[DEFAULT]` supplies values shared by all sections.
@@ -189,7 +190,9 @@ Example certbot deploy hook (/etc/letsencrypt/renewal-hooks/deploy/):
     daneutils publish www || [ $? -eq 3 ] || exit 1
     # Reload the service 2 x TTL (7200 s) from now. Fixed unit name, so
     # a second schedule while one is pending just fails: that is fine.
-    systemd-run --unit=daneutils-httpd-reload --on-active=4h \
+    # --collect unloads the unit even if the reload fails, so a failed
+    # reload doesn't block the name for the next renewal.
+    systemd-run --unit=daneutils-httpd-reload --on-active=4h --collect \
         /usr/bin/systemctl reload httpd || true
 
 (The essential lines are `daneutils publish www || [ $? -eq 3 ]` followed
@@ -340,22 +343,3 @@ Unit tests need no network (apart from a TLS server the tests start on
 
     python3 -m unittest discover -s tests -t .
 
-
-# Copyright (C) 2013, Shumon Huque
-#
-# tls_rdata is free software; you can redistribute it and/or modify it
-# under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 2, or (at your option)
-# any later version.
-#
-# This program is distributed in the hope that it will be useful, 
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with pydig; see the file COPYING.  If not, write to the Free
-# Software Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,
-# MA 02110-1301, USA.
-#
-# Author: Shumon Huque <shuque -@- gmail.com>

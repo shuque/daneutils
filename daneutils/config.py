@@ -8,7 +8,7 @@ import dns.name
 
 from daneutils.tlsa import TLSAType
 
-DEFAULT_CONFIG = "/etc/daneutils.conf"
+DEFAULT_CONFIG = "/usr/local/etc/daneutils.conf"
 
 KNOWN_KEYS = frozenset((
     "host", "port", "zone", "server", "tsig_keyfile", "tsig_keyname",
